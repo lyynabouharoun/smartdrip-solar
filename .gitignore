@@ -1,0 +1,28 @@
+# Python virtual environments
+.venv/
+venv/
+ia/.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Temporary files
+*.log
+*.tmp
+
+# IDE
+.vscode/
+.idea/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Generated telemetry cache
+simulation/latest_telemetry.json
+
+# OS files
+.DS_Store
+Thumbs.db
