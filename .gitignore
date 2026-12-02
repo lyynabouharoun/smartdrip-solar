@@ -26,3 +26,6 @@ simulation/latest_telemetry.json
 # OS files
 .DS_Store
 Thumbs.db
+docker/mosquitto/data/
+docker/mosquitto/log/
+docker/mosquitto/log/

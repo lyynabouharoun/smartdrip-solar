@@ -8,3 +8,4 @@ scikit-learn==1.9.1
 scipy==1.17.1
 threadpoolctl==3.8.0
 tzdata==2026.6
+paho-mqtt==2.1.0
