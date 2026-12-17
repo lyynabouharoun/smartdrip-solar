@@ -29,3 +29,6 @@ Thumbs.db
 docker/mosquitto/data/
 docker/mosquitto/log/
 docker/mosquitto/log/
+
+# Données IA (régénérées par ia/generate_dataset.py)
+ia/data/

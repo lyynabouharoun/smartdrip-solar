@@ -1,0 +1,71 @@
+{
+  "Persistance": {
+    "val": {
+      "MAE_pts": 0.323,
+      "RMSE_pts": 0.634
+    },
+    "test": {
+      "MAE_pts": 0.47,
+      "RMSE_pts": 0.765
+    }
+  },
+  "Regression lineaire": {
+    "val": {
+      "MAE_pts": 0.21,
+      "RMSE_pts": 0.609
+    },
+    "test_sans_reentrainement": {
+      "MAE_pts": 0.508,
+      "RMSE_pts": 0.794
+    },
+    "test": {
+      "MAE_pts": 0.441,
+      "RMSE_pts": 0.748
+    },
+    "taille_Ko": 1.6,
+    "temps_inference_ms_PC": 1.925
+  },
+  "Random Forest": {
+    "val": {
+      "MAE_pts": 0.229,
+      "RMSE_pts": 0.612
+    },
+    "test_sans_reentrainement": {
+      "MAE_pts": 0.544,
+      "RMSE_pts": 0.846
+    },
+    "test": {
+      "MAE_pts": 0.453,
+      "RMSE_pts": 0.777
+    },
+    "reglages": {
+      "n_estimators": 100,
+      "max_depth": 6,
+      "min_samples_leaf": 50
+    }
+  },
+  "Petit RF (Edge)": {
+    "val": {
+      "MAE_pts": 0.234,
+      "RMSE_pts": 0.634
+    },
+    "test_sans_reentrainement": {
+      "MAE_pts": 0.534,
+      "RMSE_pts": 0.829
+    },
+    "test": {
+      "MAE_pts": 0.449,
+      "RMSE_pts": 0.771
+    },
+    "reglages": {
+      "n_estimators": 10,
+      "max_depth": 6
+    },
+    "noeuds": 782,
+    "taille_Flash_Ko_estimee": 10.7,
+    "ecart_max_C_vs_sklearn": 1.511252756269954e-08,
+    "MAE_pts_sur_200_exemples_Edge": 0.468
+  },
+  "Perte due a la compression (MAE test, pts)": 0.008,
+  "Modele retenu pour le Fog": "Regression lineaire"
+}
