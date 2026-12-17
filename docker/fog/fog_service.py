@@ -1,4 +1,3 @@
-
 import json
 import os
 import time
@@ -9,9 +8,13 @@ import paho.mqtt.client as mqtt
 BROKER = os.getenv("MQTT_HOST", "mosquitto")
 PORT = int(os.getenv("MQTT_PORT", "1883"))
 
-TOPIC = "m2i2a/equipe14/#"
-TELEMETRY_TOPIC = "m2i2a/equipe14/edge/telemetry"
-COMMAND_TOPIC = "m2i2a/equipe14/fog/command"
+# J3 topic tree: smartdrip/<zone>/...
+ROOT = "smartdrip"
+SUBSCRIPTIONS = [
+    (f"{ROOT}/+/sensors/#", 1),
+    (f"{ROOT}/+/pump/state", 1),
+    (f"{ROOT}/+/status", 1),
+]
 
 DRY_THRESHOLD = 0.30
 WET_THRESHOLD = 0.70
@@ -21,8 +24,27 @@ COMMAND_VALID_MINUTES = 3
 PUMP_COOLDOWN_SECONDS = 120
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 
-# Remember the last successful pump_on command
-last_pump_start = None
+# Per-zone state, filled from MQTT messages.
+# zones["zone1"] = {"pump_on": bool, "online": bool, "last_pump_start": float}
+zones = {}
+
+
+def zone_state(zone):
+    return zones.setdefault(
+        zone, {"pump_on": False, "online": False, "last_pump_start": None}
+    )
+
+
+def cooldown_remaining(zone):
+    """Seconds left before the pump of this zone may start again (0 = free).
+
+    Kept as a separate function so the REST API (step 3) applies the
+    same rule as the automatic decision.
+    """
+    start = zone_state(zone)["last_pump_start"]
+    if start is None:
+        return 0
+    return max(0, PUMP_COOLDOWN_SECONDS - (time.monotonic() - start))
 
 
 def analyse_soil_moisture(value):
@@ -33,12 +55,11 @@ def analyse_soil_moisture(value):
     return "MODERATE"
 
 
-def send_pump_command(client, action, esp_timestamp):
+def send_pump_command(client, zone, action, esp_timestamp, source="fog"):
     try:
-        esp_time = datetime.strptime(
-            esp_timestamp, FMT
-        ).replace(tzinfo=timezone.utc)
-
+        esp_time = datetime.strptime(esp_timestamp, FMT).replace(
+            tzinfo=timezone.utc
+        )
         valid_until = (
             esp_time + timedelta(minutes=COMMAND_VALID_MINUTES)
         ).strftime(FMT)
@@ -48,99 +69,94 @@ def send_pump_command(client, action, esp_timestamp):
             "action": action,
             "max_s": MAX_PUMP_SECONDS,
             "valid_until": valid_until,
-            "source": "fog"
+            "source": source,
         }
 
+        # QoS 1, NOT retained: an old command must never be replayed.
         info = client.publish(
-            COMMAND_TOPIC,
-            json.dumps(cmd),
-            qos=1
+            f"{ROOT}/{zone}/pump/cmd", json.dumps(cmd), qos=1, retain=False
         )
 
         if info.rc == mqtt.MQTT_ERR_SUCCESS:
-            print(f"[FOG] Command published: {cmd}", flush=True)
+            print(f"[FOG] {zone} command published: {cmd}", flush=True)
             return True
-        else:
-            print(f"[FOG] Command publish failed: {info.rc}", flush=True)
-            return False
+        print(f"[FOG] {zone} command publish failed: {info.rc}", flush=True)
+        return False
 
     except (ValueError, TypeError) as error:
         print(f"[FOG] Cannot create command: {error}", flush=True)
         return False
 
 
+def handle_soil(client, zone, data):
+    if data.get("node") != "esp32-01":
+        print("[FOG] Test/unknown node: analysis only", flush=True)
+        return
+
+    state = zone_state(zone)
+    soil = float(data["soil_moisture"])
+    status = analyse_soil_moisture(soil)
+    pump_on = state["pump_on"]
+
+    print(
+        f"[FOG] {zone} soil={soil:.2f} status={status} pump={pump_on}",
+        flush=True,
+    )
+
+    if status == "DRY" and not pump_on:
+        remaining = cooldown_remaining(zone)
+        if remaining > 0:
+            print(f"[FOG] {zone} cooldown active: {remaining:.0f}s", flush=True)
+            return
+        if send_pump_command(client, zone, "pump_on", data["ts"]):
+            state["last_pump_start"] = time.monotonic()
+
+    elif status == "WET" and pump_on:
+        send_pump_command(client, zone, "pump_off", data["ts"])
+
+    else:
+        print("[FOG] No pump command needed", flush=True)
+
+
 def on_connect(client, userdata, flags, reason_code, properties):
     if reason_code == 0:
         print(f"[FOG] Connected to MQTT broker: {BROKER}:{PORT}", flush=True)
-        client.subscribe(TOPIC, qos=1)
-        print(f"[FOG] Subscribed to {TOPIC}", flush=True)
+        client.subscribe(SUBSCRIPTIONS)
+        print(f"[FOG] Subscribed to {[t for t, _ in SUBSCRIPTIONS]}", flush=True)
     else:
         print(f"[FOG] Connection failed: {reason_code}", flush=True)
 
 
 def on_message(client, userdata, msg):
-    global last_pump_start
-
-    if msg.topic != TELEMETRY_TOPIC:
+    parts = msg.topic.split("/")  # smartdrip/<zone>/...
+    if len(parts) < 3 or parts[0] != ROOT:
         return
+    zone, kind = parts[1], "/".join(parts[2:])
+    payload = msg.payload.decode(errors="replace")
 
     try:
-        data = json.loads(msg.payload.decode(errors="replace"))
+        if kind == "status":
+            zone_state(zone)["online"] = payload == "online"
+            print(f"[FOG] {zone} ESP32 is {payload}", flush=True)
 
-        # Only the real ESP32 can trigger pump commands.
-        if data.get("node") != "esp32-01":
-            print("[FOG] Test/unknown node: analysis only", flush=True)
-            return
+        elif kind == "pump/state":
+            zone_state(zone)["pump_on"] = bool(json.loads(payload)["pump_on"])
 
-        soil = float(data["soil_moisture"])
-        pump_on = bool(data["pump_on"])
-        status = analyse_soil_moisture(soil)
+        elif kind == "sensors/soil":
+            handle_soil(client, zone, json.loads(payload))
 
-        print(
-            f"[FOG] Telemetry | node=esp32-01 | "
-            f"soil={soil:.2f} | status={status} | pump={pump_on}",
-            flush=True
-        )
-
-        if status == "DRY" and not pump_on:
-
-            # Check whether the cooldown has expired.
-            if last_pump_start is not None:
-                elapsed = time.monotonic() - last_pump_start
-                remaining = PUMP_COOLDOWN_SECONDS - elapsed
-
-                if remaining > 0:
-                    print(
-                        f"[FOG] Pump cooldown active: "
-                        f"{remaining:.0f}s remaining",
-                        flush=True
-                    )
-                    return
-
-            # Start pump and record the command time.
-            if send_pump_command(client, "pump_on", data["ts"]):
-                last_pump_start = time.monotonic()
-
-        elif status == "WET" and pump_on:
-            send_pump_command(client, "pump_off", data["ts"])
-
-        else:
-            print("[FOG] No pump command needed", flush=True)
+        # sensors/air and sensors/energy are not used by the
+        # threshold logic yet (energy-aware decision = Member 1).
 
     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
-        print(f"[FOG] Invalid telemetry: {error}", flush=True)
+        print(f"[FOG] Invalid message on {msg.topic}: {error}", flush=True)
 
 
-client = mqtt.Client(
-    mqtt.CallbackAPIVersion.VERSION2,
-    client_id="smartdrip-fog"
-)
-
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="smartdrip-fog")
 client.on_connect = on_connect
 client.on_message = on_message
 client.reconnect_delay_set(min_delay=1, max_delay=10)
 
 print("[FOG] Starting Fog service...", flush=True)
-
 client.connect(BROKER, PORT, keepalive=60)
 client.loop_forever()
