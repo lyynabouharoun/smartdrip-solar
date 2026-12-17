@@ -25,3 +25,23 @@ services:
       MQTT_CAFILE: /certs/ca.crt
     volumes:
       - ./mosquitto/certs/ca.crt:/certs/ca.crt:ro
+
+      
+  api:
+    build: ./api
+    container_name: smartdrip-api
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    ports:
+      - "8000:8000"
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: 8883
+      MQTT_USER: api
+      MQTT_PASS: ${API_MQTT_PASS}
+      MQTT_CAFILE: /certs/ca.crt
+      API_KEY: ${API_KEY}
+      PUMP_COOLDOWN_SECONDS: 120
+    volumes:
+      - ./mosquitto/certs/ca.crt:/certs/ca.crt:ro

@@ -17,6 +17,7 @@ SUBSCRIPTIONS = [
     (f"{ROOT}/+/sensors/#", 1),
     (f"{ROOT}/+/pump/state", 1),
     (f"{ROOT}/+/status", 1),
+    (f"{ROOT}/+/pump/cmd", 1),   # step 3: see API commands too (shared cooldown)
 ]
 
 DRY_THRESHOLD = 0.30
@@ -63,6 +64,10 @@ def send_pump_command(client, zone, action, esp_timestamp, source="fog"):
         esp_time = datetime.strptime(esp_timestamp, FMT).replace(
             tzinfo=timezone.utc
         )
+        # ESP32 clock not synced yet (NTP failed, ts = 1970...):
+        # fall back to the Fog's own UTC clock.
+        if esp_time.year < 2020:
+            esp_time = datetime.now(timezone.utc)
         valid_until = (
             esp_time + timedelta(minutes=COMMAND_VALID_MINUTES)
         ).strftime(FMT)
@@ -144,6 +149,11 @@ def on_message(client, userdata, msg):
 
         elif kind == "pump/state":
             zone_state(zone)["pump_on"] = bool(json.loads(payload)["pump_on"])
+
+        elif kind == "pump/cmd":
+            # A pump_on from any source (Fog, REST API, AI) starts the cooldown
+            if json.loads(payload).get("action") == "pump_on":
+                zone_state(zone)["last_pump_start"] = time.monotonic()
 
         elif kind == "sensors/soil":
             handle_soil(client, zone, json.loads(payload))
