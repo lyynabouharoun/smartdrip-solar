@@ -18,7 +18,10 @@ valid_min = float(sys.argv[3]) if len(sys.argv) > 3 else 3
 BROKER = "broker.hivemq.com"
 PORT = 1883
 
-TOPIC_CMD = "m2i2a/equipe14/fog/command"
+ZONE = "zone1"
+TOPIC_CMD = f"smartdrip/{ZONE}/pump/cmd"
+
+
 
 CACHE_FILE = Path(__file__).resolve().parent / "latest_telemetry.json"
 FMT = "%Y-%m-%dT%H:%M:%SZ"

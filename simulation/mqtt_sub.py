@@ -7,7 +7,7 @@ import paho.mqtt.client as mqtt
 
 BROKER = "broker.hivemq.com"
 PORT = 1883
-TOPIC = "m2i2a/equipe14/#"
+TOPIC = "smartdrip/#"
 
 CACHE_FILE = Path(__file__).resolve().parent / "latest_telemetry.json"
 
@@ -29,7 +29,7 @@ def on_message(client, userdata, msg):
 
     print(f"[MESSAGE] {msg.topic}: {payload}")
 
-    if msg.topic == "m2i2a/equipe14/edge/telemetry":
+    if msg.topic.endswith("/sensors/soil"):
         try:
             data = json.loads(payload)
 
