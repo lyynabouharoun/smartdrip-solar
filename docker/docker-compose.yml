@@ -1,13 +1,13 @@
-
 services:
   mosquitto:
     image: eclipse-mosquitto:2
     container_name: smartdrip-mosquitto
     restart: unless-stopped
     ports:
-      - "1883:1883"
+      - "8883:8883"
     volumes:
       - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/certs:/mosquitto/certs:ro
       - ./mosquitto/data:/mosquitto/data
       - ./mosquitto/log:/mosquitto/log
 
@@ -19,4 +19,9 @@ services:
       - mosquitto
     environment:
       MQTT_HOST: mosquitto
-      MQTT_PORT: 1883
+      MQTT_PORT: 8883
+      MQTT_USER: fog
+      MQTT_PASS: ${FOG_MQTT_PASS}
+      MQTT_CAFILE: /certs/ca.crt
+    volumes:
+      - ./mosquitto/certs/ca.crt:/certs/ca.crt:ro

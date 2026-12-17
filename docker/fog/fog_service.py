@@ -6,7 +6,10 @@ from datetime import datetime, timedelta, timezone
 import paho.mqtt.client as mqtt
 
 BROKER = os.getenv("MQTT_HOST", "mosquitto")
-PORT = int(os.getenv("MQTT_PORT", "1883"))
+PORT = int(os.getenv("MQTT_PORT", "8883"))
+MQTT_USER = os.getenv("MQTT_USER", "fog")
+MQTT_PASS = os.getenv("MQTT_PASS", "")
+MQTT_CAFILE = os.getenv("MQTT_CAFILE", "/certs/ca.crt")
 
 # J3 topic tree: smartdrip/<zone>/...
 ROOT = "smartdrip"
@@ -153,6 +156,11 @@ def on_message(client, userdata, msg):
 
 
 client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="smartdrip-fog")
+# Step 2: authenticate with the "fog" account and use TLS (port 8883).
+client.username_pw_set(MQTT_USER, MQTT_PASS)
+if MQTT_CAFILE:
+    client.tls_set(ca_certs=MQTT_CAFILE)
+
 client.on_connect = on_connect
 client.on_message = on_message
 client.reconnect_delay_set(min_delay=1, max_delay=10)
