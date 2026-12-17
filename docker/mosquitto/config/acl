@@ -1,0 +1,17 @@
+user esp32
+topic write smartdrip/+/sensors/#
+topic write smartdrip/+/pump/state
+topic write smartdrip/+/status
+topic write smartdrip/+/event
+topic read  smartdrip/+/pump/cmd
+
+user fog
+topic read  smartdrip/#
+topic write smartdrip/+/pump/cmd
+
+user api
+topic read  smartdrip/#
+topic write smartdrip/+/pump/cmd
+
+user dashboard
+topic read  smartdrip/#
