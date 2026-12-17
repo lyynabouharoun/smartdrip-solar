@@ -33,4 +33,7 @@ docker/mosquitto/log/
 # J3 step 2 secrets: never commit passwords or private keys
 docker/.env
 docker/mosquitto/config/passwd
+
 docker/mosquitto/certs/*.key
+firmware/.pio/
+firmware/include/secrets.h

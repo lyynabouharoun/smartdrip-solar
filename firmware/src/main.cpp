@@ -1,13 +1,16 @@
+#include <Arduino.h>
 #include <DHT.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <time.h>
 #include <ArduinoJson.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/timers.h"
 #include "esp_sntp.h"
+#include "secrets.h"   // MQTT_USER, MQTT_PASS, CA_CERT
 
 // ---------- Pins ----------
 #define PIN_SOIL  34
@@ -16,8 +19,10 @@
 #define PIN_PUMP  26
 
 // ---------- Network / contract ----------
-const char* MQTT_HOST = "broker.hivemq.com";
-const int   MQTT_PORT = 1883;
+// Step 2: direct TLS connection to the local Mosquitto broker.
+// host.wokwi.internal = the PC running Wokwi for VS Code (Docker publishes 8883).
+const char* MQTT_HOST = "host.wokwi.internal";
+const int   MQTT_PORT = 8883;
 const char* NODE_ID   = "esp32-01";
 
 // J3 topic tree: smartdrip/<zone>/...
@@ -68,7 +73,7 @@ TaskHandle_t hT4;
 volatile bool pumpOn = false;
 char lastCmdId[16] = "";
 
-WiFiClient wifiClient;
+WiFiClientSecure wifiClient;   // TLS
 PubSubClient mqtt(wifiClient);
 
 // ---------- Filter: sliding median (5) + moving average (3) ----------
@@ -338,6 +343,7 @@ void taskProcessing(void *pv) {
 
 // ---------- T3: Communication ----------
 void taskComm(void *pv) {
+  wifiClient.setCACert(CA_CERT);   // only trust our own CA
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onMqttMessage);
   mqtt.setBufferSize(512);
@@ -359,7 +365,7 @@ void taskComm(void *pv) {
       String cid = String("smartdrip-eq14-") + NODE_ID;
 
       // Last Will: the broker publishes "offline" (retained) if we disappear
-      if (mqtt.connect(cid.c_str(), nullptr, nullptr,
+      if (mqtt.connect(cid.c_str(), MQTT_USER, MQTT_PASS,
                        T_STATUS, 1, true, "offline")) {
 
         mqtt.subscribe(T_COMMAND, 1);
@@ -371,8 +377,11 @@ void taskComm(void *pv) {
         backoff = 2000;
 
       } else {
-        Serial.printf("[T3] MQTT failed (rc=%d), retry in %u ms\n",
-                      mqtt.state(), backoff);
+        char tlsErr[100];
+        wifiClient.lastError(tlsErr, sizeof(tlsErr));
+        // rc=5: bad user/password or ACL; rc=-2: network/TLS (see tls=...)
+        Serial.printf("[T3] MQTT failed (rc=%d, tls=%s), retry in %u ms\n",
+                      mqtt.state(), tlsErr, backoff);
 
         vTaskDelay(pdMS_TO_TICKS(backoff));
 
@@ -550,7 +559,7 @@ void setup() {
   );
 
   xTaskCreatePinnedToCore(
-    taskComm, "T3_comm", 8192, NULL, 1, NULL, 0
+    taskComm, "T3_comm", 12288, NULL, 1, NULL, 0
   );
 }
 
