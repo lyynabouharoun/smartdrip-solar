@@ -11,6 +11,8 @@
 #include "freertos/timers.h"
 #include "esp_sntp.h"
 #include "secrets.h"   // MQTT_USER, MQTT_PASS, CA_CERT
+#include "model.h"      // Tache 5 : Random Forest de Mbr 2, smartdrip_predict(x)
+#include "test_data.h"  // Tache 5 : 200 exemples de test (controle PC = ESP32)
 
 // ---------- Pins ----------
 #define PIN_SOIL  34
@@ -35,6 +37,20 @@ const char* NODE_ID   = "esp32-01";
 #define T_EVENT       TOPIC_PREFIX "event"
 #define T_STATUS      TOPIC_PREFIX "status"
 #define T_COMMAND     TOPIC_PREFIX "pump/cmd"
+#define T_PREDICTION  TOPIC_PREFIX "edge/prediction"   // Tache 5 : prediction IA de l'ESP32
+
+// ---------- Tache 5 : Edge AI ----------
+// Le modele attend une mesure toutes les 15 min et 6 h d'historique (25 valeurs).
+// AI_TIME_SCALE accelere le temps pour la demo dans Wokwi :
+//   1  -> temps reel (1 echantillon / 15 min, 6 h avant la 1re prediction)
+//   90 -> 1 echantillon / 10 s, 1re prediction apres 4 min (demo)
+#define AI_TIME_SCALE      90
+#define AI_SAMPLE_MS       (15UL * 60UL * 1000UL / AI_TIME_SCALE)
+#define AI_HIST            25        // 6 h = 24 pas de 15 min + la mesure actuelle
+#define AI_STEPS_1H        4
+#define AI_UTC_OFFSET_H    1         // Algerie = UTC+1 (pour hour_sin / hour_cos)
+#define AI_SOIL_MIN        0.05f     // domaine d'entrainement (EcoIrrigate : ~0.10-0.20)
+#define AI_SOIL_MAX        0.35f
 
 // ---------- Safety limits ----------
 #define MAX_RUN_S          600
@@ -66,6 +82,11 @@ struct Cmd {
 QueueHandle_t qRaw;
 QueueHandle_t qTx;
 QueueHandle_t qCmd;
+QueueHandle_t qAi;             // Tache 5 : boite aux lettres (longueur 1) derniere mesure filtree
+
+struct AiSample {              // Tache 5 : valeurs filtrees NON arrondies
+  float soil, soil_temp_c, air_temp_c;
+};
 
 TimerHandle_t pumpTimer;
 TaskHandle_t hT4;
@@ -275,6 +296,10 @@ void taskProcessing(void *pv) {
     float airT  = fAirT.update(m.air_temp_c);
     float airRH = fAirRH.update(m.air_rh);
 
+    // Tache 5 : derniere mesure filtree pour T5 (ecrase l'ancienne, jamais bloquant)
+    AiSample ai = { soil, soilT, airT };
+    xQueueOverwrite(qAi, &ai);
+
     Serial.println();
     Serial.println("========== SENSOR READINGS ==========");
     Serial.printf("[T1] Soil Moisture: %.2f (raw) | %.2f (filtered)\n",
@@ -341,6 +366,94 @@ void taskProcessing(void *pv) {
   }
 }
 
+// ---------- T5 : Inference IA embarquee (Tache 5) ----------
+// Tache periodique (vTaskDelayUntil) : toutes les AI_SAMPLE_MS, lit la derniere
+// mesure filtree (xQueuePeek sur qAi), l'ajoute a un historique circulaire,
+// calcule les 10 entrees dans l'ordre de model.h, appelle smartdrip_predict()
+// et publie le resultat sur smartdrip/zone1/edge/prediction (QoS 0).
+void taskInference(void *pv) {
+  float hSoil[AI_HIST], hAir[AI_HIST];
+  int count = 0, head = 0;               // head = prochaine case a ecrire
+  uint32_t seq = 0;
+  TickType_t last = xTaskGetTickCount();
+
+  // valeur il y a k pas (k = 0 -> mesure actuelle)
+  auto ago = [&](float *h, int k) { return h[(head - 1 - k + AI_HIST) % AI_HIST]; };
+
+  for (;;) {
+    vTaskDelayUntil(&last, pdMS_TO_TICKS(AI_SAMPLE_MS));
+
+    AiSample s;
+    if (xQueuePeek(qAi, &s, 0) != pdTRUE) continue;   // pas encore de mesure
+
+    hSoil[head] = s.soil;
+    hAir[head]  = s.air_temp_c;
+    head = (head + 1) % AI_HIST;
+    if (count < AI_HIST) count++;
+
+    if (count < AI_HIST) {
+      Serial.printf("[T5] historique IA %d/%d (1re prediction dans %lu s)\n",
+                    count, AI_HIST,
+                    (unsigned long)((AI_HIST - count) * AI_SAMPLE_MS / 1000));
+      continue;
+    }
+
+    // ----- 10 entrees, meme calcul que ia/generate_dataset.py -----
+    float soil = ago(hSoil, 0);
+    float mean = 0.0f, var = 0.0f;
+    for (int k = 0; k < 3 * AI_STEPS_1H; k++) mean += ago(hSoil, k);
+    mean /= 3 * AI_STEPS_1H;
+    for (int k = 0; k < 3 * AI_STEPS_1H; k++) {
+      float d = ago(hSoil, k) - mean;
+      var += d * d;
+    }
+    float std3h = sqrtf(var / (3 * AI_STEPS_1H - 1));   // ecart-type n-1 sur 3 h
+
+    time_t now = time(nullptr) + AI_UTC_OFFSET_H * 3600;
+    struct tm t;
+    gmtime_r(&now, &t);
+    float hour = t.tm_hour + t.tm_min / 60.0f;
+
+    float x[SD_N_FEATURES] = {
+      soil,                                   // soil_moisture
+      soil - ago(hSoil, 1 * AI_STEPS_1H),     // soil_moisture_delta_1h
+      soil - ago(hSoil, 3 * AI_STEPS_1H),     // soil_moisture_delta_3h
+      soil - ago(hSoil, 6 * AI_STEPS_1H),     // soil_moisture_delta_6h
+      std3h,                                  // soil_moisture_std_3h
+      s.soil_temp_c,                          // soil_temp_c
+      s.air_temp_c,                           // air_temp_c
+      s.air_temp_c - ago(hAir, AI_STEPS_1H),  // air_temp_delta_1h
+      sinf(2.0f * PI * hour / 24.0f),         // hour_sin
+      cosf(2.0f * PI * hour / 24.0f)          // hour_cos
+    };
+
+    uint32_t t0 = micros();
+    float pred = smartdrip_predict(x);
+    uint32_t dt = micros() - t0;
+    pred = constrain(pred, 0.0f, 1.0f);
+
+    bool inDomain = soil >= AI_SOIL_MIN && soil <= AI_SOIL_MAX;
+
+    Serial.printf("[T5] IA : humidite %.4f -> prevue a H+6 : %.4f (%lu us)%s\n",
+                  soil, pred, (unsigned long)dt,
+                  inDomain ? "" : "  [hors domaine d'entrainement]");
+
+    JsonDocument doc;
+    doc["ts"] = isoNow();
+    doc["node"] = NODE_ID;
+    doc["seq"] = seq++;
+    doc["soil_moisture"] = soil;
+    doc["soil_pred_6h"] = pred;
+    doc["horizon_h"] = 6;
+    doc["model"] = "rf10_edge";
+    doc["infer_us"] = dt;
+    doc["in_domain"] = inDomain;
+    String out;
+    serializeJson(doc, out);
+    sendTx(T_PREDICTION, out, false);
+  }
+}
+
 // ---------- T3: Communication ----------
 void taskComm(void *pv) {
   wifiClient.setCACert(CA_CERT);   // only trust our own CA
@@ -380,8 +493,8 @@ void taskComm(void *pv) {
         char tlsErr[100];
         wifiClient.lastError(tlsErr, sizeof(tlsErr));
         // rc=5: bad user/password or ACL; rc=-2: network/TLS (see tls=...)
-        Serial.printf("[T3] MQTT failed (rc=%d, tls=%s), retry in %u ms\n",
-                      mqtt.state(), tlsErr, backoff);
+        Serial.printf("[T3] MQTT failed (rc=%d, tls=%s), retry in %lu ms\n",
+                      mqtt.state(), tlsErr, (unsigned long)backoff);
 
         vTaskDelay(pdMS_TO_TICKS(backoff));
 
@@ -485,11 +598,58 @@ void taskSafety(void *pv) {
 }
 
 // ---------- Setup ----------
+// ===================== Tache 5 : Edge AI (Mbr 5) =====================
+// Controle PC = ESP32 : rejoue les 200 exemples de test_data.h, compare
+// smartdrip_predict() avec la prediction calculee sur PC (SD_PRED_PC) et
+// mesure le temps d'inference. Resultat affiche sur le moniteur serie.
+void edgeAiSelfTest() {
+  const float TOL = 1e-5f;          // tolerance demandee par Mbr 2
+  int same = 0;
+  float maxDiff = 0.0f;
+  double maeTrue = 0.0;             // erreur vs la vraie humidite (SD_Y_TEST)
+  uint32_t tMin = UINT32_MAX, tMax = 0;
+  uint64_t tSum = 0;
+
+  for (int i = 0; i < SD_N_TEST; i++) {
+    uint32_t t0 = micros();
+    float p = smartdrip_predict(SD_X_TEST[i]);
+    uint32_t dt = micros() - t0;
+
+    tSum += dt;
+    if (dt < tMin) tMin = dt;
+    if (dt > tMax) tMax = dt;
+
+    float d = fabsf(p - SD_PRED_PC[i]);
+    if (d > maxDiff) maxDiff = d;
+    if (d < TOL) same++;
+    maeTrue += fabs((double)p - (double)SD_Y_TEST[i]);
+
+    if (i < 5) {                    // quelques exemples pour la capture
+      Serial.printf("[AI] #%d  ESP32=%.6f  PC=%.6f  reel=%.4f\n",
+                    i, p, SD_PRED_PC[i], SD_Y_TEST[i]);
+    }
+  }
+
+  Serial.println("[AI] ===== Controle PC = ESP32 (test_data.h) =====");
+  Serial.printf("[AI] identiques (|ecart| < 1e-5) : %d / %d\n", same, SD_N_TEST);
+  Serial.printf("[AI] ecart max ESP32 - PC       : %.3g\n", maxDiff);
+  Serial.printf("[AI] MAE vs humidite reelle     : %.4f (%.3f pts)\n",
+                maeTrue / SD_N_TEST, 100.0 * maeTrue / SD_N_TEST);
+  Serial.printf("[AI] temps inference (us)       : moy %.1f  min %lu  max %lu\n",
+                (double)tSum / SD_N_TEST, (unsigned long)tMin, (unsigned long)tMax);
+  Serial.printf("[AI] modele : %d arbres, %d noeuds | tas libre %lu octets\n",
+                SD_N_TREES, SD_N_NODES, (unsigned long)ESP.getFreeHeap());
+  Serial.println(same == SD_N_TEST ? "[AI] RESULTAT : OK, PC = ESP32"
+                                   : "[AI] RESULTAT : ECHEC, ecarts PC/ESP32");
+}
+
 void setup() {
   pinMode(PIN_PUMP, OUTPUT);
   digitalWrite(PIN_PUMP, LOW);
 
   Serial.begin(115200);
+  delay(200);
+  edgeAiSelfTest();   // Tache 5 : controle PC = ESP32 au demarrage
 
   dht.begin();
   ds18.begin();
@@ -529,6 +689,7 @@ void setup() {
   qRaw = xQueueCreate(5, sizeof(Measure));
   qTx = xQueueCreate(12, sizeof(TxMsg));   // 3 sensor messages per cycle
   qCmd = xQueueCreate(4, sizeof(Cmd));
+  qAi = xQueueCreate(1, sizeof(AiSample));   // Tache 5
 
   pumpTimer = xTimerCreate(
     "pumpMax",
@@ -538,7 +699,7 @@ void setup() {
     pumpTimerCb
   );
 
-  if (!qRaw || !qTx || !qCmd || !pumpTimer) {
+  if (!qRaw || !qTx || !qCmd || !qAi || !pumpTimer) {
     Serial.println("ERROR: RTOS objects");
 
     while (true)
@@ -560,6 +721,11 @@ void setup() {
 
   xTaskCreatePinnedToCore(
     taskComm, "T3_comm", 12288, NULL, 1, NULL, 0
+  );
+
+  // Tache 5 : inference IA, priorite basse (ne doit pas gener T4 securite pompe)
+  xTaskCreatePinnedToCore(
+    taskInference, "T5_ia", 6144, NULL, 1, NULL, 1
   );
 }
 

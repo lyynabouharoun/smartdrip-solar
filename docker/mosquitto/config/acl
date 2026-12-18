@@ -3,6 +3,7 @@ topic write smartdrip/+/sensors/#
 topic write smartdrip/+/pump/state
 topic write smartdrip/+/status
 topic write smartdrip/+/event
+topic write smartdrip/+/edge/prediction
 topic read  smartdrip/+/pump/cmd
 
 user fog
