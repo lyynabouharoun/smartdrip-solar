@@ -13,3 +13,4 @@ __pycache__/
 .pytest_cache/
 # Mosquitto persistence (runtime data)
 docker/mosquitto/data/
+.vscode/
