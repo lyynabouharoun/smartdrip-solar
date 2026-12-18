@@ -8,6 +8,7 @@ topic read  smartdrip/+/pump/cmd
 user fog
 topic read  smartdrip/#
 topic write smartdrip/+/pump/cmd
+topic write smartdrip/+/decision
 
 user api
 topic read  smartdrip/#

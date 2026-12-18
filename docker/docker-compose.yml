@@ -23,10 +23,17 @@ services:
       MQTT_USER: fog
       MQTT_PASS: ${FOG_MQTT_PASS}
       MQTT_CAFILE: /certs/ca.crt
+      # Task 1: energy-aware AI decision
+      MODEL_PATH: /models/model_fog.joblib
+      TIME_SCALE: ${TIME_SCALE:-1}         # 60 = 1 h of history in 1 min (demo)
+      UTC_OFFSET_H: 1                      # Algeria = UTC+1
+      SIM_HOUR: ${SIM_HOUR:-}              # empty = real hour; "22" = force night (demo)
+      RAIN_EXPECTED: ${RAIN_EXPECTED:-0}   # 1 = rain forecast (demo)
+      PUMP_COOLDOWN_SECONDS: 120
     volumes:
       - ./mosquitto/certs/ca.crt:/certs/ca.crt:ro
+      - ../ia/models:/models:ro            # model of Mbr 2
 
-      
   api:
     build: ./api
     container_name: smartdrip-api

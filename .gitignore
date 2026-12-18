@@ -7,3 +7,9 @@ docker/mosquitto/config/passwd
 docker/mosquitto/certs/*.key
 firmware/.pio/
 firmware/include/secrets.h
+
+# Python caches
+__pycache__/
+.pytest_cache/
+# Mosquitto persistence (runtime data)
+docker/mosquitto/data/

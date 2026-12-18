@@ -1,1 +1,5 @@
 paho-mqtt==2.1.0
+# Task 1: AI model of Mbr 2 (same versions as ia/requirements.txt, needed to load model_fog.joblib)
+joblib==1.6.0
+numpy==2.4.6
+scikit-learn==1.9.1
