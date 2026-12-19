@@ -50,5 +50,22 @@ services:
       MQTT_CAFILE: /certs/ca.crt
       API_KEY: ${API_KEY}
       PUMP_COOLDOWN_SECONDS: 120
+      DB_PATH: /data/smartdrip.db
     volumes:
       - ./mosquitto/certs/ca.crt:/certs/ca.crt:ro
+      - ./api/data:/data
+
+  dashboard:
+    build: ./dashboard
+    container_name: smartdrip-dashboard
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "8501:8501"
+    environment:
+      API_URL: http://api:8000
+      API_KEY: ${API_KEY}
+      ZONE: zone1
+      DISPLAY_TZ: ${DISPLAY_TZ:-UTC}
+      REFRESH_SECONDS: 5
