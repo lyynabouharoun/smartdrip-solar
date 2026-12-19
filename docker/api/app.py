@@ -262,7 +262,9 @@ def on_message(client, userdata, msg):
             # Supported topics:
             # smartdrip/<zone>/prediction
             # smartdrip/<zone>/predictions/<type>
-            elif kind == "prediction" or kind.startswith("predictions/"):
+            # smartdrip/<zone>/edge/prediction (ESP32 Edge AI, Mbr 5)
+            elif (kind == "prediction" or kind == "edge/prediction"
+                  or kind.startswith("predictions/")):
                 data = json.loads(payload)
 
                 with get_db() as conn:
