@@ -537,7 +537,6 @@ void stopPump(const char* type, const char* detail) {
 
 void taskSafety(void *pv) {
   Cmd c;
-  time_t validUntil = 0;
 
   for (;;) {
     if (xQueueReceive(qCmd, &c, pdMS_TO_TICKS(100)) == pdTRUE) {
@@ -557,8 +556,6 @@ void taskSafety(void *pv) {
         else {
           uint32_t run = (c.max_s > MAX_RUN_S)
                          ? MAX_RUN_S : c.max_s;
-
-          validUntil = c.valid_until;
 
           strlcpy(lastCmdId, c.cmd_id, sizeof(lastCmdId));
           pumpSet(true, "cmd");
@@ -592,8 +589,10 @@ void taskSafety(void *pv) {
     if (ulTaskNotifyTake(pdTRUE, 0) > 0 && pumpOn)
       stopPump("pump_stopped", "max run time reached");
 
-    if (pumpOn && time(nullptr) > validUntil)
-      stopPump("pump_stopped", "valid_until expired");
+    // valid_until only says until when a command may be STARTED (checked
+    // above). Once running, the pump is stopped by the max_s timer
+    // (<= MAX_RUN_S). Stopping it at valid_until (3 min) cut manual API runs
+    // of 4-10 min short.
   }
 }
 

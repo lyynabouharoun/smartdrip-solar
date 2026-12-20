@@ -135,7 +135,24 @@ def zone_state(zone):
         "pump": None,
         "online": None,
         "last_pump_on": None,
+        # ESP32 clock minus API clock (s), from the last sensor "ts".
+        # The Wokwi ESP32 clock can be hours away from the PC clock, so
+        # valid_until of manual commands is written in the ESP32's own time
+        # (same idea as the Fog, which uses the ESP32 timestamp).
+        "clock_offset_s": 0.0,
     })
+
+
+def esp32_clock_offset(esp_ts, received_at):
+    """Seconds between the ESP32 timestamp and the API clock, or None if the
+    ESP32 clock is not synced (ts = 1970...) or the timestamp is unreadable."""
+    try:
+        esp_time = datetime.strptime(esp_ts, FMT).replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    if esp_time.year < 2020:
+        return None
+    return esp_time.timestamp() - received_at
 
 
 def save_system_state(zone):
@@ -257,6 +274,10 @@ def on_message(client, userdata, msg):
                     ))
 
                 z["latest"][name] = data
+
+                offset = esp32_clock_offset(data.get("ts"), received_at)
+                if offset is not None:
+                    z["clock_offset_s"] = offset
 
             # Prediction messages are stored separately from measurements.
             # Supported topics:
@@ -533,6 +554,7 @@ def get_status(zone: str = ZoneParam):
             "esp32_online": z["online"],
             "pump": z["pump"],
             "cooldown_remaining_s": cooldown_remaining(zone),
+            "esp32_clock_offset_s": round(z["clock_offset_s"]),
         }
 
 
@@ -580,6 +602,7 @@ def post_pump(cmd: PumpCommand):
 
     with lock:
         remaining = cooldown_remaining(cmd.zone)
+        offset = zone_state(cmd.zone)["clock_offset_s"]
 
     if cmd.action == "ON" and remaining > 0:
         raise HTTPException(
@@ -588,13 +611,14 @@ def post_pump(cmd: PumpCommand):
         )
 
     now = datetime.now(timezone.utc)
+    esp_now = now + timedelta(seconds=offset)   # ESP32 clock
 
     command = {
         "cmd_id": "a-" + now.strftime("%H%M%S"),
         "action": "pump_on" if cmd.action == "ON" else "pump_off",
         "max_s": cmd.duration_s,
         "valid_until": (
-            now + timedelta(minutes=COMMAND_VALID_MINUTES)
+            esp_now + timedelta(minutes=COMMAND_VALID_MINUTES)
         ).strftime(FMT),
         "source": "api",
     }
