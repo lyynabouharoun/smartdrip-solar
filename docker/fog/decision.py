@@ -139,7 +139,6 @@ def decide(x: DecisionInput) -> Decision:
 
     duration = irrigation_duration(x.soil_now, x.soil_pred)
     sunny = x.pv_w >= PV_MIN_W
-    daytime = DAY_START_H <= x.hour < DAY_END_H
     why = "sol sec" if x.soil_now < DRY_THRESHOLD else f"sec prévu à H+6 ({pred:.2f})"
 
     # R6 : énergie suffisante (soleil OU batterie confortable) -> on arrose
