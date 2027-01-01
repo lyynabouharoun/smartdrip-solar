@@ -1,0 +1,6 @@
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+# Mêmes versions que ia/requirements.txt : nécessaires pour charger model_fog.joblib
+joblib==1.6.0
+numpy==2.4.6
+scikit-learn==1.9.1
