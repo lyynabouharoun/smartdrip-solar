@@ -1,0 +1,35 @@
+{
+  "date": "2027-01-01T18:01:31",
+  "url": "https://smartdrip-solar.onrender.com",
+  "requetes_reussies": 100,
+  "echecs": 0,
+  "premiere_reponse_apres_s": 1.7,
+  "total_ms": {
+    "moyenne": 576.61,
+    "ecart_type": 471.127,
+    "p95": 1640.252,
+    "min": 100.596,
+    "max": 2250.773
+  },
+  "inference_ms": {
+    "moyenne": 0.715,
+    "ecart_type": 0.1,
+    "p95": 0.89,
+    "min": 0.59,
+    "max": 1.089
+  },
+  "reseau_ms": {
+    "moyenne": 575.895,
+    "ecart_type": 471.132,
+    "p95": 1639.609,
+    "min": 99.553,
+    "max": 2249.842
+  },
+  "octets_http_par_requete": {
+    "envoyes": 446,
+    "recus": 403,
+    "total": 849
+  },
+  "controle_MAE_pts": 0.45,
+  "controle_RMSE_pts": 0.746
+}
