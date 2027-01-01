@@ -1,0 +1,7 @@
+{
+  "url": "https://smartdrip-solar.onrender.com",
+  "requetes": 30,
+  "echecs": 5,
+  "premier_echec_s": 35.0,
+  "dernier_echec_s": 55.0
+}
